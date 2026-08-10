@@ -263,7 +263,7 @@ class Database:
             """).fetchall()
             return [{"id": r[0], "word": r[1], "translation": r[2], "example": r[3]} for r in rows]
 
-    # ── stats ──────────────────────────────────────────────────────────────
+    # ── stats ─────────────────────────────────────────────────────────────
 
     def get_stats(self) -> dict:
         today = date.today().isoformat()
