@@ -4,9 +4,11 @@ import logging
 import re
 from datetime import date, datetime, time
 
+import httpx
 from telegram import Update
 from telegram.constants import ParseMode
 from telegram.error import BadRequest
+from telegram.request import HTTPXRequest
 from telegram.ext import (Application, ApplicationHandlerStop, CallbackQueryHandler,
                           CommandHandler, ContextTypes, Defaults, MessageHandler, TypeHandler,
                           filters)
@@ -351,6 +353,17 @@ async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE):
         log.exception("could not report the error")
 
 
+def telegram_request(pool_size: int) -> HTTPXRequest:
+    """Longer timeouts than the 5 s defaults, and retries when the connection itself fails.
+
+    httpx retries only connect errors, so a message is never sent twice.
+    """
+    transport = httpx.AsyncHTTPTransport(
+        retries=3, limits=httpx.Limits(max_connections=pool_size, max_keepalive_connections=pool_size))
+    return HTTPXRequest(connection_pool_size=pool_size, connect_timeout=15, read_timeout=20,
+                        write_timeout=20, pool_timeout=10, httpx_kwargs={"transport": transport})
+
+
 def build_app(cfg: Config) -> Application:
     db = Database(cfg.db_path)
     seed(db)
@@ -365,9 +378,8 @@ def build_app(cfg: Config) -> Application:
             ("settings", "settings"), ("stop", "finish the session"), ("start", "help"),
         ])
 
-    # the 5 s defaults are short for a small VPS; a timed out send breaks the session flow
     app = (Application.builder().token(cfg.telegram_token)
-           .connect_timeout(15).read_timeout(20).write_timeout(20).pool_timeout(10)
+           .request(telegram_request(pool_size=8)).get_updates_request(telegram_request(pool_size=1))
            .defaults(Defaults(parse_mode=ParseMode.HTML, tzinfo=cfg.tz))
            .post_init(post_init).build())
     app.bot_data.update(db=db, trainer=Trainer(db, ai), config=cfg)

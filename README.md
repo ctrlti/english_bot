@@ -95,6 +95,12 @@ GitHub secrets:
 - `SERVER_IP`, `SERVER_USER`, `SSH_PRIVATE_KEY`: the same as in nexus-core
 - `TELEGRAM_TOKEN`, `OWNER_ID`, `GEMINI_API_KEY`: the bot settings
 
+Logs: `docker logs english-bot` starts over when a deploy recreates the container. The bot also writes `bot.log` (up to 4 files of 1 MB) next to the database in the volume:
+
+```bash
+docker exec english-bot tail -n 100 /var/lib/english-bot/bot.log
+```
+
 ## Backups
 
 `scripts/backup-db.sh` copies the database to `~/backups/english_<date>.db.gz` and keeps 14 days. Cron:
