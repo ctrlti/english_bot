@@ -2,7 +2,7 @@ name: Test and deploy
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "master" ]
   pull_request:
 
 jobs:
@@ -20,7 +20,7 @@ jobs:
 
   deploy:
     needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/master' && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Pull and restart on the server
@@ -39,7 +39,7 @@ jobs:
             set -e
             [ -d ~/english_bot ] || git clone https://github.com/ctrlti/english_bot.git ~/english_bot
             cd ~/english_bot
-            git pull origin main
+            git pull origin master
             # bot settings live in GitHub secrets and are written on every deploy
             umask 077
             printf 'TELEGRAM_TOKEN=%s\nOWNER_ID=%s\nGEMINI_API_KEY=%s\n' \

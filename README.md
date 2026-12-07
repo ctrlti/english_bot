@@ -88,7 +88,7 @@ Never run it with the production token: two instances polling one bot take each 
 
 The bot runs in Docker on the same VPS as nexus-core, as a separate container with its SQLite file in the `english_data` volume. It only makes outbound requests.
 
-`.github/workflows/deploy.yml` runs the tests on every push. On `main` it connects to the server, clones the repository into `~/english_bot` the first time, pulls the code, writes `.env` from the GitHub secrets and rebuilds the container. Nothing has to be set up on the server by hand.
+`.github/workflows/deploy.yml` runs the tests on every push. On `master` it connects to the server, clones the repository into `~/english_bot` the first time, pulls the code, writes `.env` from the GitHub secrets and rebuilds the container. Nothing has to be set up on the server by hand.
 
 GitHub secrets:
 
