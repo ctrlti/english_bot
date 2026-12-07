@@ -88,16 +88,12 @@ Never run it with the production token: two instances polling one bot take each 
 
 The bot runs in Docker on the same VPS as nexus-core, as a separate container with its SQLite file in the `english_data` volume. It only makes outbound requests.
 
-First time on the server:
+`.github/workflows/deploy.yml` runs the tests on every push. On `main` it connects to the server, clones the repository into `~/english_bot` the first time, pulls the code, writes `.env` from the GitHub secrets and rebuilds the container. Nothing has to be set up on the server by hand.
 
-```bash
-git clone https://github.com/ctrlti/english_bot.git ~/english_bot
-cd ~/english_bot
-cp .env.example .env   # fill it in
-docker compose up -d --build
-```
+GitHub secrets:
 
-After that `.github/workflows/deploy.yml` runs the tests on every push and, on `main`, pulls the code on the server and rebuilds the container. GitHub secrets: `SERVER_IP`, `SERVER_USER`, `SSH_PRIVATE_KEY` (same as nexus-core).
+- `SERVER_IP`, `SERVER_USER`, `SSH_PRIVATE_KEY`: the same as in nexus-core
+- `TELEGRAM_TOKEN`, `OWNER_ID`, `GEMINI_API_KEY`: the bot settings
 
 ## Backups
 

@@ -25,14 +25,24 @@ jobs:
     steps:
       - name: Pull and restart on the server
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          OWNER_ID: ${{ secrets.OWNER_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         with:
           host: ${{ secrets.SERVER_IP }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          envs: TELEGRAM_TOKEN,OWNER_ID,GEMINI_API_KEY
           command_timeout: 10m
           script: |
             set -e
+            [ -d ~/english_bot ] || git clone https://github.com/ctrlti/english_bot.git ~/english_bot
             cd ~/english_bot
             git pull origin main
+            # bot settings live in GitHub secrets and are written on every deploy
+            umask 077
+            printf 'TELEGRAM_TOKEN=%s\nOWNER_ID=%s\nGEMINI_API_KEY=%s\n' \
+              "$TELEGRAM_TOKEN" "$OWNER_ID" "$GEMINI_API_KEY" > .env
             docker compose up -d --build --remove-orphans
             docker image prune -f
