@@ -26,7 +26,8 @@ class Harness:
         self.sent: list[tuple[str, object]] = []
         self.ai = ai or FakeAI()
         cfg = Config("t", 1, "key", "m", ":memory:", TZ)
-        b = SimpleNamespace(send_message=AsyncMock(side_effect=self._send))
+        b = SimpleNamespace(send_message=AsyncMock(side_effect=self._send),
+                            edit_message_reply_markup=AsyncMock())
         data = {"db": self.db, "trainer": Trainer(self.db, self.ai, random.Random(3)), "config": cfg}
         app = SimpleNamespace(job_queue=MagicMock(jobs=lambda: []), bot_data=data)
         self.ctx = SimpleNamespace(bot=b, application=app, bot_data=data)
@@ -34,6 +35,7 @@ class Harness:
 
     async def _send(self, chat_id, text, reply_markup=None):
         self.sent.append((text, reply_markup))
+        return SimpleNamespace(message_id=len(self.sent))
 
     def _chat(self):
         async def send(t, reply_markup=None):
@@ -48,11 +50,12 @@ class Harness:
                               effective_user=SimpleNamespace(id=1))
         await bot.on_text(upd, self.ctx)
 
-    async def press(self, data: str):
+    async def press(self, data: str, message_id: int | None = None):
         last_text = self.sent[-1][0] if self.sent else ""
         q = SimpleNamespace(
             data=data, answer=AsyncMock(),
-            message=SimpleNamespace(text_html=last_text),
+            message=SimpleNamespace(text_html=last_text,
+                                    message_id=message_id or self.db.get("item_msg")),
             edit_message_reply_markup=AsyncMock(),
             edit_message_text=self._edit,
         )
@@ -138,3 +141,15 @@ async def test_settings_change():
     assert "New words per day: 15" in h.edited[-1]
     await h.press("set:time:off")
     assert "Morning reminder: off" in h.edited[-1]
+
+
+@pytest.mark.asyncio
+async def test_buttons_of_an_old_message_do_nothing():
+    h = Harness()
+    set_setting(h.db, "new_per_day", 1)
+    await h.text(ui.LEARN)
+    old = h.db.get("item_msg")
+    await h.text(ui.LEARN)  # the same card is sent again as a new message
+    assert h.db.get("item_msg") != old
+    await h.press(h.buttons()[0], message_id=old)
+    assert h.ctx.bot_data["trainer"].current()["t"] == "intro"

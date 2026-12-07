@@ -137,3 +137,19 @@ async def test_i_was_right_undoes_the_mistake_and_remembers_the_answer(db):
     assert await t.next(DAY) is None  # the repeat was removed
     # the same answer later is accepted without asking the AI
     assert await t.judge(db.get_word(w.id), "type_en_ru", "оставить") == "correct"
+
+
+@pytest.mark.asyncio
+async def test_new_words_are_asked_in_the_order_they_were_learned(db):
+    set_setting(db, "new_per_day", 6)
+    t = trainer(db)
+    t.start(DAY)
+    learned, asked = [], []
+    while (item := await t.next(DAY)) is not None:
+        if isinstance(item, Word):
+            learned.append(item.word)
+            t.learn_new(item.id, DAY)
+        else:
+            asked.append(item.word.word)
+            await t.answer_choice(item.options.index(item.word.translation), DAY)
+    assert asked == learned

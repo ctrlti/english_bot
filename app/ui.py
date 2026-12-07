@@ -95,7 +95,7 @@ def typed_result(r: Result) -> tuple[str, InlineKeyboardMarkup | None]:
     elif r.correct:
         text = f"Correct\n{pair}"
     else:
-        text = f"Wrong. Answer: <b>{esc(r.expected)}</b>\n{pair}"
+        text = f"Wrong\n{pair}"
         if w.example:
             text += f"\n<i>{esc(w.example)}</i>"
     kb = inline([("I was right", f"ovr:{r.review_id}")]) if r.can_override else None
@@ -130,7 +130,7 @@ def progress(st: dict) -> str:
         f"Due now: {st['due']}\n"
         f"Answers today: {st['today_answers']}\n"
         f"Accuracy, 7 days: {acc}\n"
-        f"Streak: {st['streak']} days"
+        f"Streak: {st['streak']} day{'' if st['streak'] == 1 else 's'}"
     )
 
 

@@ -47,7 +47,20 @@ async def send_next(ctx, chat_id: int):
         text, kb = ui.exercise(item)
     else:
         text, kb = ui.word_card(item), ui.intro_keyboard(item)
-    await ctx.bot.send_message(chat_id, text, reply_markup=kb)
+    msg = await ctx.bot.send_message(chat_id, text, reply_markup=kb)
+    db.set("item_msg", msg.message_id)
+
+
+async def clear_item_buttons(ctx, chat_id: int):
+    """Remove the buttons of the current item once it is answered by text."""
+    db = ctx.bot_data["db"]
+    msg_id = db.get("item_msg")
+    if msg_id:
+        db.set("item_msg", None)
+        try:
+            await ctx.bot.edit_message_reply_markup(chat_id, msg_id, reply_markup=None)
+        except BadRequest:
+            pass
 
 
 async def drop_buttons(update: Update, new_text: str | None = None):
@@ -74,10 +87,11 @@ async def learn(update: Update, ctx):
     s = trainer.session()
     if s and s.get("day") == today(ctx).isoformat() and (s["queue"] or s["current"]):
         if s["current"]:
-            # show the unanswered item again
+            # show the unanswered item again, as a new message
             s["queue"].insert(0, {"w": s["current"]["w"], "t": s["current"]["t"]})
             s["current"] = None
             db.set("session", s)
+            await clear_item_buttons(ctx, chat_id)
         await ctx.bot.send_message(chat_id, "Continuing.")
         return await send_next(ctx, chat_id)
     due, new = trainer.available(today(ctx))
@@ -143,6 +157,7 @@ async def on_text(update: Update, ctx):
     cur = trainer.current()
     if cur and cur["t"] == "ex":
         result = await trainer.answer_text(text, today(ctx))
+        await clear_item_buttons(ctx, update.effective_chat.id)
         msg, kb = ui.typed_result(result)
         await update.message.reply_text(msg, reply_markup=kb)
         return await send_next(ctx, update.effective_chat.id)
@@ -207,6 +222,9 @@ async def on_button(update: Update, ctx):
         return await stop(update, ctx)
     if data == "noop":
         return
+    item_buttons = data.startswith(("in:", "ch:")) or data in ("dk", "hint")
+    if item_buttons and q.message.message_id != db.get("item_msg"):
+        return await drop_buttons(update)  # buttons of an item that is no longer current
 
     if data.startswith("in:"):
         _, action, wid = data.split(":")

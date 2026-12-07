@@ -56,7 +56,6 @@ class Trainer:
         self.ai = ai
         self.rng = rng or random.Random()
 
-
     def session(self) -> dict | None:
         return self.db.get("session")
 
@@ -172,7 +171,6 @@ class Trainer:
         self.rng.shuffle(opts)
         return opts
 
-
     def learn_new(self, word_id: int, today: date):
         """Start learning a new word and ask it a few items later."""
         if self.db.get_card(word_id) is None:
@@ -180,7 +178,7 @@ class Trainer:
         s = self.session()
         if s:
             s["new"] += 1
-            s["queue"].insert(min(REPEAT_GAP, len(s["queue"])), {"w": word_id, "t": "ex"})
+            _ask_later(s["queue"], word_id)
             s["current"] = None
             self._save(s)
 
@@ -189,8 +187,8 @@ class Trainer:
         if self.db.get_card(word_id) is None:
             self.db.save_card(srs.new_card(word_id, today))
         s = self.session()
-        if s and {"w": word_id, "t": "ex"} not in s["queue"]:
-            s["queue"].insert(min(REPEAT_GAP, len(s["queue"])), {"w": word_id, "t": "ex"})
+        if s and not any(i["w"] == word_id and i["t"] == "ex" for i in s["queue"]):
+            _ask_later(s["queue"], word_id)
             self._save(s)
 
     def mark_known(self, word_id: int, today: date):
@@ -204,7 +202,6 @@ class Trainer:
             if repl:
                 s["queue"].insert(0, {"w": repl[0].id, "t": "intro"})
             self._save(s)
-
 
     def current(self) -> dict | None:
         s = self.session()
@@ -267,7 +264,7 @@ class Trainer:
         review_id = self.db.log_review(word.id, today, kind, given, correct, counted)
         s["correct" if correct else "wrong"] += 1
         if not correct:
-            s["queue"].insert(min(REPEAT_GAP, len(s["queue"])), {"w": word.id, "t": "ex"})
+            _ask_later(s["queue"], word.id)
         s["current"] = None
         s["last"] = {"review_id": review_id, "w": word.id, "kind": kind, "answer": given,
                      "counted": counted, "card_before": _card_json(card)}
@@ -292,7 +289,7 @@ class Trainer:
                 self.db.update_word(word.id, alternatives=[*word.alternatives, last["answer"].strip()])
         # drop the repeat that the wrong answer queued
         for i, item in enumerate(s["queue"]):
-            if item == {"w": word.id, "t": "ex"}:
+            if item["w"] == word.id and item["t"] == "ex":
                 del s["queue"][i]
                 break
         s["wrong"] -= 1
@@ -300,6 +297,14 @@ class Trainer:
         s["last"] = None
         self._save(s)
         return word
+
+
+def _ask_later(queue: list[dict], word_id: int):
+    """Queue an exercise a few items ahead, behind the ones queued the same way before it."""
+    i = min(REPEAT_GAP, len(queue))
+    while i < len(queue) and queue[i].get("later"):
+        i += 1
+    queue.insert(i, {"w": word_id, "t": "ex", "later": True})
 
 
 def _card_json(c: Card) -> dict:
