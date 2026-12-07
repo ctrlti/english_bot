@@ -80,19 +80,24 @@ async def cmd_start(update: Update, ctx):
     await update.message.reply_text(ui.WELCOME, reply_markup=ui.MAIN_KEYBOARD)
 
 
+async def resend_current(ctx, chat_id: int, note: str):
+    """Show the unanswered item again, as a new message with its keyboard."""
+    db, trainer, _ = deps(ctx)
+    s = trainer.session()
+    if s and s["current"]:
+        s["queue"].insert(0, {"w": s["current"]["w"], "t": s["current"]["t"]})
+        s["current"] = None
+        db.set("session", s)
+    await send_next(ctx, chat_id, prefix=note)
+
+
 async def learn(update: Update, ctx):
     db, trainer, _ = deps(ctx)
     db.set("input", None)
     chat_id = update.effective_chat.id
     s = trainer.session()
     if s and s.get("day") == today(ctx).isoformat() and (s["queue"] or s["current"]):
-        if s["current"]:
-            # show the unanswered item again, as a new message
-            s["queue"].insert(0, {"w": s["current"]["w"], "t": s["current"]["t"]})
-            s["current"] = None
-            db.set("session", s)
-        await ctx.bot.send_message(chat_id, "Continuing.")
-        return await send_next(ctx, chat_id)
+        return await resend_current(ctx, chat_id, "Continuing.")
     due, new = trainer.available(today(ctx))
     if not due and not new:
         trainer.stop()
@@ -157,6 +162,11 @@ async def on_text(update: Update, ctx):
         else:
             result = await trainer.answer_text("", day)
         return await after_answer(ctx, chat_id, result)
+    if text in (ui.LEARN_IT, ui.KNOW_IT, ui.HINT, ui.DONT_KNOW):
+        # a button of an older keyboard, e.g. after an error: never take it as an answer
+        if cur:
+            return await resend_current(ctx, chat_id, "Here is the current word.")
+        return await update.message.reply_text("No session is running.", reply_markup=ui.MAIN_KEYBOARD)
 
     menu = {ui.LEARN: learn, ui.ADD: add_prompt, ui.PROGRESS: progress, ui.SETTINGS: settings}
     if text in menu:
@@ -328,11 +338,17 @@ def schedule_reminders(app: Application):
 
 async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE):
     log.exception("error while handling an update", exc_info=ctx.error)
-    if isinstance(update, Update) and update.effective_chat:
-        try:
-            await update.effective_chat.send_message("Something went wrong. The error is logged.")
-        except Exception:  # noqa: BLE001
-            pass
+    if not (isinstance(update, Update) and update.effective_chat):
+        return
+    chat_id = update.effective_chat.id
+    try:
+        if ctx.bot_data["trainer"].session():
+            # the session may have moved on without the user seeing it: show where it is now
+            await resend_current(ctx, chat_id, "Something went wrong. Here is the current word.")
+        else:
+            await ctx.bot.send_message(chat_id, "Something went wrong. The error is logged.")
+    except Exception:  # noqa: BLE001
+        log.exception("could not report the error")
 
 
 def build_app(cfg: Config) -> Application:
@@ -349,7 +365,9 @@ def build_app(cfg: Config) -> Application:
             ("settings", "settings"), ("stop", "finish the session"), ("start", "help"),
         ])
 
+    # the 5 s defaults are short for a small VPS; a timed out send breaks the session flow
     app = (Application.builder().token(cfg.telegram_token)
+           .connect_timeout(15).read_timeout(20).write_timeout(20).pool_timeout(10)
            .defaults(Defaults(parse_mode=ParseMode.HTML, tzinfo=cfg.tz))
            .post_init(post_init).build())
     app.bot_data.update(db=db, trainer=Trainer(db, ai), config=cfg)

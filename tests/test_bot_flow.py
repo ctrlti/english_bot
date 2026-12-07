@@ -1,11 +1,13 @@
 """Drives the Telegram handlers with fake updates and records what the bot sends."""
 
 import random
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo
 
 import pytest
+from telegram import Chat, Message, Update
 
 from app import bot, ui
 from app.config import Config
@@ -162,3 +164,29 @@ async def test_settings_change():
     assert "New words per day: 15" in h.edited[-1]
     await h.press("set:time:off")
     assert "Morning reminder: off" in h.edited[-1]
+
+
+@pytest.mark.asyncio
+async def test_a_button_of_an_old_keyboard_is_not_taken_as_an_answer():
+    h = Harness()
+    set_setting(h.db, "new_per_day", 1)
+    await h.text(ui.LEARN)
+    await h.text(ui.LEARN_IT)
+    assert "Choose the translation" in h.last()
+    await h.text(ui.LEARN_IT)  # left over from the card keyboard
+    assert h.last().startswith("Here is the current word.")
+    assert "Choose the translation" in h.last()
+    assert h.db.get_card(h.db.find_word("abandon").id).lapses == 0
+
+
+@pytest.mark.asyncio
+async def test_after_an_error_the_current_item_is_shown_again():
+    h = Harness()
+    set_setting(h.db, "new_per_day", 1)
+    await h.text(ui.LEARN)
+    await h.text(ui.LEARN_IT)
+    upd = Update(1, message=Message(1, datetime.now(), Chat(1, "private")))
+    h.ctx.error = RuntimeError("timed out")
+    await bot.on_error(upd, h.ctx)
+    assert h.last().startswith("Something went wrong. Here is the current word.")
+    assert "Choose the translation" in h.last()
