@@ -39,7 +39,9 @@ jobs:
             set -e
             [ -d ~/english_bot ] || git clone https://github.com/ctrlti/english_bot.git ~/english_bot
             cd ~/english_bot
-            git pull origin master
+            # the server keeps no changes of its own: take exactly what is on GitHub
+            git fetch origin master
+            git reset --hard origin/master
             # bot settings live in GitHub secrets and are written on every deploy
             umask 077
             printf 'TELEGRAM_TOKEN=%s\nOWNER_ID=%s\nGEMINI_API_KEY=%s\n' \
