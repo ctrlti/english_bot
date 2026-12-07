@@ -19,6 +19,7 @@ DEFAULT_SETTINGS = {"new_per_day": 10, "remind_at": "09:00", "evening": True}
 MAX_REVIEWS_PER_SESSION = 80
 REPEAT_GAP = 3          # a missed word comes back after this many other items
 NEW_EVERY = 3           # one new word after this many reviews
+MAX_SKIPPED = 3         # new words without a translation to skip per session
 
 
 def get_settings(db: Database) -> dict:
@@ -107,11 +108,15 @@ class Trainer:
                     continue  # already introduced (e.g. added by hand meanwhile)
                 word = await self.ensure_info(word)
                 if word is None:
-                    # no translation available, take the next new word
-                    repl = self.db.next_new_words(1, exclude=self._queued_ids(s) | {item["w"]},
-                                                  translated_only=not self.ai.enabled)
-                    if repl:
-                        s["queue"].insert(0, {"w": repl[0].id, "t": "intro"})
+                    # no translation now: take another new word, but stop trying if the AI is down
+                    skipped = s.setdefault("skipped", [])
+                    skipped.append(item["w"])
+                    if len(skipped) <= MAX_SKIPPED:
+                        repl = self.db.next_new_words(
+                            1, exclude=self._queued_ids(s) | set(skipped),
+                            translated_only=not self.ai.enabled)
+                        if repl:
+                            s["queue"].insert(0, {"w": repl[0].id, "t": "intro"})
                     continue
                 s["current"] = {"w": word.id, "t": "intro"}
                 self._save(s)
@@ -138,7 +143,6 @@ class Trainer:
         info = await self.ai.word_info(word.word)
         if not info:
             log.info("no data for %r, skipping it for now", word.word)
-            self.db.update_word(word.id, rank=word.rank + 100000)  # move it to the end of the list
             return None
         self.db.update_word(
             word.id, translation=info["translation"], alternatives=info["alternatives"],

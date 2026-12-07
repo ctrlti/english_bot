@@ -1,5 +1,6 @@
 """Gemini client: word data and answer verdicts."""
 
+import asyncio
 import json
 import logging
 
@@ -31,15 +32,18 @@ class AI:
         if "2.5" in self.model:
             # thinking tokens count against maxOutputTokens and can leave the reply empty
             config["thinkingConfig"] = {"thinkingBudget": 0}
-        try:
-            resp = await self.client.post(
-                URL.format(model=self.model),
-                headers={"x-goog-api-key": self.api_key},
-                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": config},
-            )
-        except httpx.HTTPError as e:
-            log.warning("Gemini request failed: %r", e)
-            return None
+        body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": config}
+        for attempt in range(3):
+            try:
+                resp = await self.client.post(URL.format(model=self.model),
+                                              headers={"x-goog-api-key": self.api_key}, json=body)
+            except httpx.HTTPError as e:
+                log.warning("Gemini request failed: %r", e)
+                return None
+            # overloaded or rate limited: these usually pass within seconds
+            if resp.status_code not in (429, 500, 503) or attempt == 2:
+                break
+            await asyncio.sleep(1 + attempt * 2)
         if resp.status_code != 200:
             log.warning("Gemini HTTP %s: %s", resp.status_code, resp.text[:300])
             return None

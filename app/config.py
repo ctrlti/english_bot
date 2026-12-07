@@ -16,8 +16,8 @@ class Config:
 
 
 def load_config() -> Config:
-    # .env.local holds the test bot settings on a dev machine
-    load_dotenv(".env.local" if os.path.exists(".env.local") else ".env")
+    # .env.local holds the test bot settings on a dev machine; ENV_FILE picks another file
+    load_dotenv(os.getenv("ENV_FILE") or (".env.local" if os.path.exists(".env.local") else ".env"))
     token = os.getenv("TELEGRAM_TOKEN")
     owner = os.getenv("OWNER_ID")
     if not token or not owner:
