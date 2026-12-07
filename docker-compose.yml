@@ -1,0 +1,18 @@
+services:
+  english-bot:
+    build: .
+    container_name: english-bot
+    restart: always
+    env_file: .env
+    environment:
+      DB_PATH: /var/lib/english-bot/english.db
+    volumes:
+      - english_data:/var/lib/english-bot
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  english_data:

@@ -1,0 +1,316 @@
+"""Learning session. Stored in kv "session", so it survives a restart.
+
+Queue items: {"w": word_id, "t": "intro" | "ex"}.
+"""
+
+import logging
+import random
+from dataclasses import dataclass, field, asdict
+from datetime import date
+
+from app import srs
+from app.ai import AI
+from app.checker import Verdict, check
+from app.db import Card, Database, Word
+
+log = logging.getLogger(__name__)
+
+DEFAULT_SETTINGS = {"new_per_day": 10, "remind_at": "09:00", "evening": True}
+MAX_REVIEWS_PER_SESSION = 80
+REPEAT_GAP = 3          # a missed word comes back after this many other items
+NEW_EVERY = 3           # one new word after this many reviews
+
+
+def get_settings(db: Database) -> dict:
+    return {**DEFAULT_SETTINGS, **db.get("settings", {})}
+
+
+def set_setting(db: Database, key: str, value):
+    s = db.get("settings", {})
+    s[key] = value
+    db.set("settings", s)
+
+
+@dataclass
+class Exercise:
+    word: Word
+    kind: str                      # one of srs.EXERCISES
+    prompt: str                    # what the user sees
+    options: list[str] = field(default_factory=list)   # for choice exercises
+    counted: bool = True           # False when it is a same-day repeat
+
+
+@dataclass
+class Result:
+    word: Word
+    correct: bool
+    verdict: str                   # correct | typo | wrong | ai_yes | ai_no | choice
+    expected: str                  # the answer to show
+    review_id: int | None = None
+    can_override: bool = False
+
+
+class Trainer:
+    def __init__(self, db: Database, ai: AI, rng: random.Random | None = None):
+        self.db = db
+        self.ai = ai
+        self.rng = rng or random.Random()
+
+
+    def session(self) -> dict | None:
+        return self.db.get("session")
+
+    def _save(self, s: dict | None):
+        self.db.set("session", s)
+
+    def stop(self) -> dict | None:
+        s = self.session()
+        self._save(None)
+        return s
+
+    def available(self, today: date) -> tuple[int, int]:
+        """(words due for review, new words left for today)"""
+        new_today = max(0, get_settings(self.db)["new_per_day"] - self.db.introduced_today(today))
+        left = self.db.new_words_left(translated_only=not self.ai.enabled)
+        return self.db.due_count(today), min(new_today, left)
+
+    def start(self, today: date) -> dict:
+        due = self.db.due_word_ids(today, MAX_REVIEWS_PER_SESSION)
+        _, new_n = self.available(today)
+        new = [w.id for w in self.db.next_new_words(new_n, translated_only=not self.ai.enabled)]
+        reviews = [{"w": i, "t": "ex"} for i in due]
+        self.rng.shuffle(reviews)
+        queue: list[dict] = []
+        while reviews or new:
+            queue.extend(reviews[:NEW_EVERY])
+            reviews = reviews[NEW_EVERY:]
+            if new:
+                queue.append({"w": new.pop(0), "t": "intro"})
+        s = {"day": today.isoformat(), "queue": queue, "current": None,
+             "correct": 0, "wrong": 0, "new": 0, "last": None}
+        self._save(s)
+        return s
+
+
+    async def next(self, today: date) -> Word | Exercise | None:
+        """The next intro card (Word) or Exercise; None when the session is over."""
+        s = self.session()
+        if not s:
+            return None
+        while s["queue"]:
+            item = s["queue"].pop(0)
+            word = self.db.get_word(item["w"])
+            if word is None:
+                continue
+            if item["t"] == "intro":
+                card = self.db.get_card(word.id)
+                if card is not None:
+                    continue  # already introduced (e.g. added by hand meanwhile)
+                word = await self.ensure_info(word)
+                if word is None:
+                    # no translation available, take the next new word
+                    repl = self.db.next_new_words(1, exclude=self._queued_ids(s) | {item["w"]},
+                                                  translated_only=not self.ai.enabled)
+                    if repl:
+                        s["queue"].insert(0, {"w": repl[0].id, "t": "intro"})
+                    continue
+                s["current"] = {"w": word.id, "t": "intro"}
+                self._save(s)
+                return word
+            card = self.db.get_card(word.id)
+            if card is None or card.state != "learning" or not word.translation:
+                continue
+            ex = self._exercise(word, card, today)
+            s["current"] = {"w": word.id, "t": "ex", "kind": ex.kind, "options": ex.options}
+            self._save(s)
+            return ex
+        s["current"] = None
+        self._save(s)
+        return None
+
+    @staticmethod
+    def _queued_ids(s: dict) -> set[int]:
+        return {i["w"] for i in s["queue"]}
+
+    async def ensure_info(self, word: Word) -> Word | None:
+        """Fill translation and example of a base word on first use."""
+        if word.translation:
+            return word
+        info = await self.ai.word_info(word.word)
+        if not info:
+            log.info("no data for %r, skipping it for now", word.word)
+            self.db.update_word(word.id, rank=word.rank + 100000)  # move it to the end of the list
+            return None
+        self.db.update_word(
+            word.id, translation=info["translation"], alternatives=info["alternatives"],
+            example=info.get("example"), example_ru=info.get("example_ru"),
+            transcription=info.get("transcription"), pos=info.get("pos"),
+        )
+        return self.db.get_word(word.id)
+
+    def _exercise(self, word: Word, card: Card, today: date) -> Exercise:
+        kind = srs.pick_exercise(card, self.rng)
+        counted = srs.counts_today(card, today)
+        if kind == "choice_en_ru":
+            return Exercise(word, kind, word.word, self._options(
+                word.translation, self.db.random_translations(word.id, word.pos, 3), "ru"), counted)
+        if kind == "choice_ru_en":
+            return Exercise(word, kind, word.translation, self._options(
+                word.word, self.db.random_words(word.id, word.pos, 3), "en"), counted)
+        if kind == "type_en_ru":
+            return Exercise(word, kind, word.word, counted=counted)
+        return Exercise(word, kind, word.translation, counted=counted)
+
+    def _options(self, right: str, pool: list[str], lang: str) -> list[str]:
+        """The right answer and 3 others that do not mean the same."""
+        opts = [right]
+        for p in pool:
+            if len(opts) == 4:
+                break
+            if not any(check(p, [o], lang).result == "correct" for o in opts):
+                opts.append(p)
+        self.rng.shuffle(opts)
+        return opts
+
+
+    def learn_new(self, word_id: int, today: date):
+        """Start learning a new word and ask it a few items later."""
+        if self.db.get_card(word_id) is None:
+            self.db.save_card(srs.new_card(word_id, today))
+        s = self.session()
+        if s:
+            s["new"] += 1
+            s["queue"].insert(min(REPEAT_GAP, len(s["queue"])), {"w": word_id, "t": "ex"})
+            s["current"] = None
+            self._save(s)
+
+    def queue_added(self, word_id: int, today: date):
+        """Start learning a word added by hand, also in the running session."""
+        if self.db.get_card(word_id) is None:
+            self.db.save_card(srs.new_card(word_id, today))
+        s = self.session()
+        if s and {"w": word_id, "t": "ex"} not in s["queue"]:
+            s["queue"].insert(min(REPEAT_GAP, len(s["queue"])), {"w": word_id, "t": "ex"})
+            self._save(s)
+
+    def mark_known(self, word_id: int, today: date):
+        self.db.save_card(srs.known_card(word_id, today))
+        s = self.session()
+        if s:
+            s["current"] = None
+            # replace it so today's number of new words stays the same
+            repl = self.db.next_new_words(1, exclude=self._queued_ids(s) | {word_id},
+                                          translated_only=not self.ai.enabled)
+            if repl:
+                s["queue"].insert(0, {"w": repl[0].id, "t": "intro"})
+            self._save(s)
+
+
+    def current(self) -> dict | None:
+        s = self.session()
+        return s["current"] if s else None
+
+    async def answer_choice(self, idx: int | None, today: date) -> Result | None:
+        cur = self.current()
+        if not cur or cur["t"] != "ex" or not cur["kind"].startswith("choice"):
+            return None
+        word = self.db.get_word(cur["w"])
+        right = word.translation if cur["kind"] == "choice_en_ru" else word.word
+        given = cur["options"][idx] if idx is not None and 0 <= idx < len(cur["options"]) else None
+        correct = given == right
+        return self._record(word, cur["kind"], given, correct, "choice" if correct else "wrong",
+                            right, today, can_override=False)
+
+    async def answer_text(self, text: str, today: date) -> Result | None:
+        cur = self.current()
+        if not cur or cur["t"] != "ex":
+            return None
+        word = self.db.get_word(cur["w"])
+        kind = cur["kind"]
+        if kind.startswith("choice"):
+            # typed instead of tapped
+            kind = "type_en_ru" if kind == "choice_en_ru" else "type_ru_en"
+        verdict = await self.judge(word, kind, text)
+        expected = word.translation if kind == "type_en_ru" else word.word
+        correct = verdict in ("correct", "typo", "ai_yes")
+        return self._record(word, kind, text, correct, verdict, expected, today,
+                            can_override=not correct and verdict != "wrong")
+
+    async def judge(self, word: Word, kind: str, text: str) -> str:
+        direction = "en_ru" if kind == "type_en_ru" else "ru_en"
+        if direction == "en_ru":
+            v: Verdict = check(text, [word.translation, *word.alternatives], "ru")
+        else:
+            v = check(text, [word.word], "en", lambda w: w != word.word and self.db.word_known(w))
+        if v.result in ("correct", "wrong"):
+            return v.result
+        key = " ".join(text.lower().split())
+        cached = self.db.get_verdict(word.id, direction, key)
+        if cached is not None:
+            return "ai_yes" if cached else "ai_no"
+        ai = await self.ai.judge(word.word, ", ".join([word.translation, *word.alternatives]),
+                                 direction, text)
+        if ai is None:
+            # without AI only a close spelling passes
+            return "typo" if v.result == "typo" else "ai_no"
+        self.db.set_verdict(word.id, direction, key, ai)
+        if ai and v.result == "typo":
+            return "typo"
+        return "ai_yes" if ai else "ai_no"
+
+    def _record(self, word: Word, kind: str, given: str | None, correct: bool, verdict: str,
+                expected: str, today: date, can_override: bool) -> Result:
+        s = self.session()
+        card = self.db.get_card(word.id)
+        counted = srs.counts_today(card, today)
+        self.db.save_card(srs.grade(card, correct, today))
+        review_id = self.db.log_review(word.id, today, kind, given, correct, counted)
+        s["correct" if correct else "wrong"] += 1
+        if not correct:
+            s["queue"].insert(min(REPEAT_GAP, len(s["queue"])), {"w": word.id, "t": "ex"})
+        s["current"] = None
+        s["last"] = {"review_id": review_id, "w": word.id, "kind": kind, "answer": given,
+                     "counted": counted, "card_before": _card_json(card)}
+        self._save(s)
+        return Result(word, correct, verdict, expected, review_id, can_override)
+
+    def override(self, review_id: int, today: date) -> Word | None:
+        """Count the last wrong answer as correct and accept it from now on."""
+        s = self.session()
+        last = s and s.get("last")
+        if not last or last["review_id"] != review_id:
+            return None
+        word = self.db.get_word(last["w"])
+        before = _card_from_json(last["card_before"])
+        self.db.save_card(srs.grade(before, True, today) if last["counted"] else before)
+        self.db.mark_review_correct(review_id)
+        direction = "en_ru" if last["kind"] == "type_en_ru" else "ru_en"
+        answer = " ".join((last["answer"] or "").lower().split())
+        if answer:
+            self.db.set_verdict(word.id, direction, answer, True)
+            if direction == "en_ru" and answer not in word.alternatives:
+                self.db.update_word(word.id, alternatives=[*word.alternatives, last["answer"].strip()])
+        # drop the repeat that the wrong answer queued
+        for i, item in enumerate(s["queue"]):
+            if item == {"w": word.id, "t": "ex"}:
+                del s["queue"][i]
+                break
+        s["wrong"] -= 1
+        s["correct"] += 1
+        s["last"] = None
+        self._save(s)
+        return word
+
+
+def _card_json(c: Card) -> dict:
+    d = asdict(c)
+    for k in ("due", "last_reviewed", "introduced_on"):
+        d[k] = d[k].isoformat() if d[k] else None
+    return d
+
+
+def _card_from_json(d: dict) -> Card:
+    d = dict(d)
+    for k in ("due", "last_reviewed", "introduced_on"):
+        d[k] = date.fromisoformat(d[k]) if d[k] else None
+    return Card(**d)

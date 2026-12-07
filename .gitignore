@@ -1,7 +1,11 @@
 .env
+.env.local
 *.db
+*.db-wal
+*.db-shm
 .venv/
 __pycache__/
 *.pyc
-railway.exe
+.pytest_cache/
 .idea/
+railway.exe
