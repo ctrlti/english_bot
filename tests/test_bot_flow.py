@@ -54,8 +54,7 @@ class Harness:
         last_text = self.sent[-1][0] if self.sent else ""
         q = SimpleNamespace(
             data=data, answer=AsyncMock(),
-            message=SimpleNamespace(text_html=last_text,
-                                    message_id=message_id or self.db.get("item_msg")),
+            message=SimpleNamespace(text_html=last_text, message_id=message_id),
             edit_message_reply_markup=AsyncMock(),
             edit_message_text=self._edit,
         )
@@ -69,6 +68,10 @@ class Harness:
     def last(self) -> str:
         return self.sent[-1][0]
 
+    def keys(self) -> list[str]:
+        kb = self.sent[-1][1]
+        return [b.text if hasattr(b, "text") else b for row in kb.keyboard for b in row]
+
     def buttons(self) -> list[str]:
         kb = self.sent[-1][1]
         return [b.callback_data for row in kb.inline_keyboard for b in row] if kb and hasattr(kb, "inline_keyboard") else []
@@ -80,16 +83,34 @@ async def test_full_session():
     set_setting(h.db, "new_per_day", 1)
     await h.text(ui.LEARN)
     assert h.sent[0][0] == "1 new."
-    assert "abandon" in h.last() and "in:learn:" in h.buttons()[0]
+    assert "abandon" in h.last() and h.keys() == [ui.LEARN_IT, ui.KNOW_IT, ui.FINISH]
 
-    await h.press(h.buttons()[0])  # learn
+    await h.text(ui.LEARN_IT)
     assert "Choose the translation" in h.last()
-    trainer = h.ctx.bot_data["trainer"]
-    opts = trainer.current()["options"]
-    await h.press(f"ch:{opts.index('бросать')}")
-    assert "Correct" in h.edited[-1]
+    assert "бросать" in h.keys() and ui.DONT_KNOW in h.keys()
+    await h.text("бросать")
+    # feedback and the end of the session come in one message, with the main keyboard back
+    assert h.last().startswith("Correct\n<b>abandon</b>")
+    assert "Done." in h.last()
+    assert h.keys() == [ui.LEARN, ui.ADD, ui.PROGRESS, ui.SETTINGS]
+    assert h.ctx.bot_data["trainer"].session() is None
+
+
+@pytest.mark.asyncio
+async def test_wrong_choice_is_repeated_and_finish_ends_the_session():
+    h = Harness()
+    set_setting(h.db, "new_per_day", 2)
+    await h.text(ui.LEARN)
+    await h.text(ui.LEARN_IT)
+    await h.text(ui.KNOW_IT)  # achieve is skipped, adapt comes instead
+    assert "adapt" in h.last()
+    await h.text(ui.LEARN_IT)
+    assert "<b>abandon</b>\nChoose the translation" in h.last()
+    await h.text(ui.DONT_KNOW)
+    assert h.last().startswith("Wrong\n<b>abandon</b>")
+    await h.text(ui.FINISH)
     assert h.last().startswith("Done.")
-    assert trainer.session() is None
+    assert h.ctx.bot_data["trainer"].session() is None
 
 
 @pytest.mark.asyncio
@@ -97,19 +118,19 @@ async def test_typed_answer_and_i_was_right():
     h = Harness(FakeAI(verdict=False))
     set_setting(h.db, "new_per_day", 1)
     await h.text(ui.LEARN)
-    await h.press(h.buttons()[0])
+    await h.text(ui.LEARN_IT)
     # force a typing exercise for this word
     trainer = h.ctx.bot_data["trainer"]
     s = trainer.session()
-    s["current"]["kind"] = "type_en_ru"
+    s["current"].update(kind="type_en_ru", options=[])
     h.db.set("session", s)
 
     await h.text("покинуть")
-    assert h.sent[-2][0].startswith("Wrong")
-    ovr = [b.callback_data for row in h.sent[-2][1].inline_keyboard for b in row][0]
+    wrong_text, wrong_kb = h.sent[-2]
+    assert wrong_text.startswith("Wrong")
+    ovr = wrong_kb.inline_keyboard[0][0].callback_data
     assert ovr.startswith("ovr:")
-    # the word is asked again in the session
-    assert "abandon" in h.last()
+    assert "abandon" in h.last()  # asked again in the session
     await h.press(ovr)
     assert "Counted as correct" in h.edited[-1]
     assert "покинуть" in h.db.find_word("abandon").alternatives
@@ -141,15 +162,3 @@ async def test_settings_change():
     assert "New words per day: 15" in h.edited[-1]
     await h.press("set:time:off")
     assert "Morning reminder: off" in h.edited[-1]
-
-
-@pytest.mark.asyncio
-async def test_buttons_of_an_old_message_do_nothing():
-    h = Harness()
-    set_setting(h.db, "new_per_day", 1)
-    await h.text(ui.LEARN)
-    old = h.db.get("item_msg")
-    await h.text(ui.LEARN)  # the same card is sent again as a new message
-    assert h.db.get("item_msg") != old
-    await h.press(h.buttons()[0], message_id=old)
-    assert h.ctx.bot_data["trainer"].current()["t"] == "intro"

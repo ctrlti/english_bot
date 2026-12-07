@@ -10,7 +10,8 @@ Bottom keyboard: **Learn**, **Add word**, **Progress**, **Settings**.
 
 **Learn** starts a session: words due for review, then today's new words (one new word after every 3 reviews). An unfinished session survives a restart.
 
-- A new word comes as a card with transcription, translation and example. **Learn** adds it, **I know it** skips it for good and shows another one.
+- A new word comes as a card with transcription, translation and example. **Learn it** adds it, **I know it** skips it for good and shows another one.
+- During a session the bottom keyboard holds the answer options and **Hint**, **Don't know**, **Finish**; feedback on an answer comes in the same message as the next word.
 - Exercises get harder as a word is learned:
   1. choose the Russian translation from 4 buttons
   2. choose the English word from 4 buttons

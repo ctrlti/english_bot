@@ -33,34 +33,34 @@ def today(ctx) -> date:
     return datetime.now(ctx.bot_data["config"].tz).date()
 
 
-async def send_next(ctx, chat_id: int):
+async def send_next(ctx, chat_id: int, prefix: str | None = None):
+    """Send the next item of the session; prefix is the feedback on the previous answer."""
     db, trainer, _ = deps(ctx)
+    head = f"{prefix}\n\n" if prefix else ""
     item = await trainer.next(today(ctx))
     if item is None:
         s = trainer.stop()
         if s:
             due_tomorrow = db.due_count(date.fromordinal(today(ctx).toordinal() + 1))
-            await ctx.bot.send_message(chat_id, ui.session_summary(s, due_tomorrow),
+            await ctx.bot.send_message(chat_id, head + ui.session_summary(s, due_tomorrow),
                                        reply_markup=ui.MAIN_KEYBOARD)
+        elif prefix:
+            await ctx.bot.send_message(chat_id, prefix, reply_markup=ui.MAIN_KEYBOARD)
         return
     if isinstance(item, Exercise):
         text, kb = ui.exercise(item)
     else:
-        text, kb = ui.word_card(item), ui.intro_keyboard(item)
-    msg = await ctx.bot.send_message(chat_id, text, reply_markup=kb)
-    db.set("item_msg", msg.message_id)
+        text, kb = ui.word_card(item), ui.INTRO_KEYBOARD
+    await ctx.bot.send_message(chat_id, head + text, reply_markup=kb)
 
 
-async def clear_item_buttons(ctx, chat_id: int):
-    """Remove the buttons of the current item once it is answered by text."""
-    db = ctx.bot_data["db"]
-    msg_id = db.get("item_msg")
-    if msg_id:
-        db.set("item_msg", None)
-        try:
-            await ctx.bot.edit_message_reply_markup(chat_id, msg_id, reply_markup=None)
-        except BadRequest:
-            pass
+async def after_answer(ctx, chat_id: int, result):
+    text, kb = ui.result(result)
+    if kb:
+        # "I was right" belongs to this message, so the next item goes separately
+        await ctx.bot.send_message(chat_id, text, reply_markup=kb)
+        return await send_next(ctx, chat_id)
+    await send_next(ctx, chat_id, prefix=text)
 
 
 async def drop_buttons(update: Update, new_text: str | None = None):
@@ -91,7 +91,6 @@ async def learn(update: Update, ctx):
             s["queue"].insert(0, {"w": s["current"]["w"], "t": s["current"]["t"]})
             s["current"] = None
             db.set("session", s)
-            await clear_item_buttons(ctx, chat_id)
         await ctx.bot.send_message(chat_id, "Continuing.")
         return await send_next(ctx, chat_id)
     due, new = trainer.available(today(ctx))
@@ -137,6 +136,28 @@ async def stop(update: Update, ctx):
 async def on_text(update: Update, ctx):
     db, trainer, _ = deps(ctx)
     text = update.message.text.strip()
+    chat_id = update.effective_chat.id
+    day = today(ctx)
+    cur = trainer.current()
+
+    # bottom keyboard of the session
+    if text == ui.FINISH:
+        return await stop(update, ctx)
+    if cur and cur["t"] == "intro" and text in (ui.LEARN_IT, ui.KNOW_IT):
+        if text == ui.LEARN_IT:
+            trainer.learn_new(cur["w"], day)
+        else:
+            trainer.mark_known(cur["w"], day)
+        return await send_next(ctx, chat_id)
+    if cur and cur["t"] == "ex" and text == ui.HINT:
+        return await update.message.reply_text(ui.hint(db.get_word(cur["w"]).word))
+    if cur and cur["t"] == "ex" and text == ui.DONT_KNOW:
+        if cur["kind"].startswith("choice"):
+            result = await trainer.answer_choice(None, day)
+        else:
+            result = await trainer.answer_text("", day)
+        return await after_answer(ctx, chat_id, result)
+
     menu = {ui.LEARN: learn, ui.ADD: add_prompt, ui.PROGRESS: progress, ui.SETTINGS: settings}
     if text in menu:
         return await menu[text](update, ctx)
@@ -154,15 +175,14 @@ async def on_text(update: Update, ctx):
             await update.message.reply_text(f"Saved: <b>{ui.esc(w.word)}</b> - {ui.esc(text)}")
             return
 
-    cur = trainer.current()
     if cur and cur["t"] == "ex":
-        result = await trainer.answer_text(text, today(ctx))
-        await clear_item_buttons(ctx, update.effective_chat.id)
-        msg, kb = ui.typed_result(result)
-        await update.message.reply_text(msg, reply_markup=kb)
-        return await send_next(ctx, update.effective_chat.id)
+        if text in cur.get("options", []):
+            result = await trainer.answer_choice(cur["options"].index(text), day)
+        else:
+            result = await trainer.answer_text(text, day)
+        return await after_answer(ctx, chat_id, result)
     if cur and cur["t"] == "intro":
-        await update.message.reply_text("Choose Learn or I know it under the card above.")
+        await update.message.reply_text(f"Choose {ui.LEARN_IT} or {ui.KNOW_IT}.", reply_markup=ui.INTRO_KEYBOARD)
         return
     if LOOKS_ENGLISH.match(text):
         return await lookup(update, ctx, text)
@@ -222,45 +242,6 @@ async def on_button(update: Update, ctx):
         return await stop(update, ctx)
     if data == "noop":
         return
-    item_buttons = data.startswith(("in:", "ch:")) or data in ("dk", "hint")
-    if item_buttons and q.message.message_id != db.get("item_msg"):
-        return await drop_buttons(update)  # buttons of an item that is no longer current
-
-    if data.startswith("in:"):
-        _, action, wid = data.split(":")
-        cur = trainer.current()
-        if not cur or cur != {"w": int(wid), "t": "intro"}:
-            return await drop_buttons(update)
-        if action == "learn":
-            trainer.learn_new(int(wid), day)
-            await drop_buttons(update)
-        else:
-            trainer.mark_known(int(wid), day)
-            await drop_buttons(update, q.message.text_html + "\n\n<i>Known</i>")
-        return await send_next(ctx, chat_id)
-
-    if data.startswith("ch:") or data == "dk":
-        cur = trainer.current()
-        if not cur or cur["t"] != "ex":
-            return await drop_buttons(update)
-        if cur["kind"].startswith("choice"):
-            idx = int(data[3:]) if data.startswith("ch:") else None
-            given = cur["options"][idx] if idx is not None else None
-            r = await trainer.answer_choice(idx, day)
-            await drop_buttons(update, ui.choice_result(q.message.text_html, r, given))
-        else:
-            r = await trainer.answer_text("", day)
-            await drop_buttons(update)
-            msg, kb = ui.typed_result(r)
-            await ctx.bot.send_message(chat_id, msg, reply_markup=kb)
-        return await send_next(ctx, chat_id)
-
-    if data == "hint":
-        cur = trainer.current()
-        if cur and cur["t"] == "ex":
-            await ctx.bot.send_message(chat_id, ui.hint(db.get_word(cur["w"]).word))
-        return
-
     if data.startswith("ovr:"):
         w = trainer.override(int(data[4:]), day)
         if w is None:
@@ -312,6 +293,9 @@ async def on_button(update: Update, ctx):
             await q.edit_message_text(text, reply_markup=kb)
         except BadRequest:
             pass
+        return
+
+    await drop_buttons(update)  # buttons of an older version of the bot
 
 
 async def morning_reminder(ctx):

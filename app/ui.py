@@ -8,6 +8,7 @@ from app.db import Card, Word
 from app.trainer import Exercise, Result
 
 LEARN, ADD, PROGRESS, SETTINGS = "Learn", "Add word", "Progress", "Settings"
+LEARN_IT, KNOW_IT, HINT, DONT_KNOW, FINISH = "Learn it", "I know it", "Hint", "Don't know", "Finish"
 
 MAIN_KEYBOARD = ReplyKeyboardMarkup([[LEARN, ADD], [PROGRESS, SETTINGS]], resize_keyboard=True)
 
@@ -51,28 +52,33 @@ def word_card(w: Word) -> str:
     return "\n".join(lines)
 
 
-def intro_keyboard(w: Word) -> InlineKeyboardMarkup:
-    return inline([("Learn", f"in:learn:{w.id}"), ("I know it", f"in:known:{w.id}")],
-                  [("Finish", "stop")])
+def keyboard(rows: list[list[str]], placeholder: str | None = None) -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True,
+                               input_field_placeholder=placeholder)
 
 
-def exercise(ex: Exercise) -> tuple[str, InlineKeyboardMarkup]:
-    tasks = {
-        "choice_en_ru": "Choose the translation",
-        "choice_ru_en": "Choose the English word",
-        "type_en_ru": "Type the translation",
-        "type_ru_en": "Type the English word",
-    }
-    text = f"<b>{esc(ex.prompt)}</b>\n{tasks[ex.kind]}"
+INTRO_KEYBOARD = keyboard([[LEARN_IT, KNOW_IT], [FINISH]])
+
+TASKS = {
+    "choice_en_ru": "Choose the translation",
+    "choice_ru_en": "Choose the English word",
+    "type_en_ru": "Type the translation",
+    "type_ru_en": "Type the English word",
+}
+
+
+def exercise(ex: Exercise) -> tuple[str, ReplyKeyboardMarkup]:
+    text = f"<b>{esc(ex.prompt)}</b>\n{TASKS[ex.kind]}"
     if not ex.counted:
         text += " (repeat)"
-    rows = [[(o, f"ch:{i}")] for i, o in enumerate(ex.options)]
-    bottom = [("Don't know", "dk")]
-    if ex.kind == "type_ru_en":
-        bottom.insert(0, ("Hint", "hint"))
-    rows.append(bottom)
-    rows.append([("Finish", "stop")])
-    return text, inline(*rows)
+    if ex.options:
+        # two columns unless an option is too long to fit half the width
+        per_row = 2 if max(map(len, ex.options)) <= 18 else 1
+        rows = [ex.options[i:i + per_row] for i in range(0, len(ex.options), per_row)]
+        rows.append([DONT_KNOW, FINISH])
+        return text, keyboard(rows)
+    bottom = [HINT, DONT_KNOW, FINISH] if ex.kind == "type_ru_en" else [DONT_KNOW, FINISH]
+    return text, keyboard([bottom], TASKS[ex.kind])
 
 
 def hint(word: str) -> str:
@@ -80,14 +86,7 @@ def hint(word: str) -> str:
     return f"<code>{esc(shown)}</code>  {len(word.replace(' ', ''))} letters"
 
 
-def choice_result(ex_text: str, r: Result, given: str | None) -> str:
-    if r.correct:
-        return f"{ex_text}\n\nCorrect: <b>{esc(r.expected)}</b>"
-    picked = f"Your answer: {esc(given)}\n" if given else ""
-    return f"{ex_text}\n\n{picked}Wrong. Answer: <b>{esc(r.expected)}</b>"
-
-
-def typed_result(r: Result) -> tuple[str, InlineKeyboardMarkup | None]:
+def result(r: Result) -> tuple[str, InlineKeyboardMarkup | None]:
     w = r.word
     pair = f"<b>{esc(w.word)}</b> - {esc(w.translation)}"
     if r.verdict == "typo":
