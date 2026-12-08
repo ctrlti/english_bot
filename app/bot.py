@@ -23,6 +23,7 @@ from app.trainer import Exercise, Trainer, get_settings, set_setting
 log = logging.getLogger(__name__)
 
 EVENING = time(20, 0)
+WEEKLY = time(19, 0)  # on Sundays
 LOOKS_ENGLISH = re.compile(r"^[A-Za-z][A-Za-z '\-]{0,60}$")
 
 
@@ -115,7 +116,8 @@ async def learn(update: Update, ctx):
 
 async def progress(update: Update, ctx):
     db, _, _ = deps(ctx)
-    await update.effective_chat.send_message(ui.progress(db.stats(today(ctx))), reply_markup=ui.START_BTN)
+    st = db.stats(today(ctx))
+    await update.effective_chat.send_message(ui.progress(st), reply_markup=ui.progress_keyboard(st))
 
 
 async def settings(update: Update, ctx):
@@ -255,6 +257,8 @@ async def on_button(update: Update, ctx):
         return await stop(update, ctx)
     if data == "noop":
         return
+    if data == "hard":
+        return await ctx.bot.send_message(chat_id, ui.hard_words(db.hard_words()))
     if data.startswith("ovr:"):
         w = trainer.override(int(data[4:]), day)
         if w is None:
@@ -325,11 +329,18 @@ async def evening_reminder(ctx):
         await ctx.bot.send_message(cfg.owner_id, f"{due} words left to review today.", reply_markup=ui.START_BTN)
 
 
+async def weekly_summary(ctx):
+    db, _, cfg = deps(ctx)
+    w = db.week_summary(today(ctx))
+    if w["answers"] or w["new"]:
+        await ctx.bot.send_message(cfg.owner_id, ui.week_summary(w))
+
+
 def schedule_reminders(app: Application):
     db, cfg = app.bot_data["db"], app.bot_data["config"]
     jq = app.job_queue
     for job in jq.jobs():
-        if job.name in ("morning", "evening"):
+        if job.name in ("morning", "evening", "weekly"):
             job.schedule_removal()
     s = get_settings(db)
     if s["remind_at"] != "off":
@@ -337,6 +348,7 @@ def schedule_reminders(app: Application):
         jq.run_daily(morning_reminder, time(h, m, tzinfo=cfg.tz), name="morning")
     if s["evening"]:
         jq.run_daily(evening_reminder, EVENING.replace(tzinfo=cfg.tz), name="evening")
+    jq.run_daily(weekly_summary, WEEKLY.replace(tzinfo=cfg.tz), days=(0,), name="weekly")
 
 
 async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE):

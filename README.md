@@ -45,6 +45,14 @@ Otherwise Gemini decides (synonyms, `покинуть` for `бросать`). A 
 - The lists hold only words. Translation, transcription and example come from Gemini the first time a word is shown and are stored. After editing the lists, restart the bot: new words are added, progress is kept.
 - **Add word**, or just send an English word: the bot shows a card with **Save**, **Own translation** and **Cancel**. A word that is already in the base shows its status with **Learn now** or **Start over**, **Edit translation** and **Delete**.
 
+### Hard words
+
+A word missed on 4 or more days is hard. After a miss on a hard word the feedback adds a way to remember it: a word root, a related word or a contrast with a similar word, and a new example. Gemini writes it once and it is stored. **Progress** shows how many hard words there are, and **Hard words** lists them with their hints.
+
+### Weekly summary
+
+On Sundays at 19:00 the bot sends the week: days with practice, answers and accuracy, new words, learning and learned words, streak and the hardest words. Nothing is sent after a week without practice.
+
 ### Reminders
 
 **Settings**: new words per day (0 to 20, default 10), morning reminder time or off, evening reminder at 20:00 if reviews are left. Time zone: Europe/Warsaw.

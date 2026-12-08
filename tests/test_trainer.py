@@ -25,6 +25,12 @@ class FakeAI:
         self.judged += 1
         return self.verdict
 
+    hints = 0
+
+    async def memory_hint(self, english, russian):
+        self.hints += 1
+        return f"remember {english}"
+
 
 @pytest.fixture
 def db():

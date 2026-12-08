@@ -97,3 +97,20 @@ Return JSON: {{"correct": true or false}}""", max_tokens=64)
         if not data or not isinstance(data.get("correct"), bool):
             return None
         return data["correct"]
+
+    async def memory_hint(self, english: str, russian: str) -> str | None:
+        """A short way to remember a word the learner keeps missing, in Russian."""
+        data = await self._ask_json(f"""A Russian speaker keeps forgetting the English "{english}" ({russian}).
+Give one short way to remember it, in Russian, at most 2 sentences. Prefer, in this order:
+a real word root or a related word they already know (Russian or international, e.g.
+allocate - "локация": распределить по местам), a contrast with a similar English word they
+may confuse it with, and only then a sound association if it is natural. No made-up stories.
+Then one new simple example sentence in English.
+
+Return JSON: {{"hint": "...", "example": "..."}}""", max_tokens=256)
+        if not data or not isinstance(data.get("hint"), str) or not data["hint"].strip():
+            return None
+        hint = data["hint"].replace("**", "").strip()  # markdown would show as is
+        if isinstance(data.get("example"), str) and data["example"].strip():
+            hint += "\n" + data["example"].strip()
+        return hint

@@ -11,7 +11,7 @@ from datetime import date
 from app import srs
 from app.ai import AI
 from app.checker import Verdict, check
-from app.db import Card, Database, Word
+from app.db import HARD_LAPSES, Card, Database, Word
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +49,7 @@ class Result:
     expected: str                  # the answer to show
     review_id: int | None = None
     can_override: bool = False
+    hint: str | None = None        # memory hint, shown for hard words
 
 
 class Trainer:
@@ -219,8 +220,9 @@ class Trainer:
         right = word.translation if cur["kind"] == "choice_en_ru" else word.word
         given = cur["options"][idx] if idx is not None and 0 <= idx < len(cur["options"]) else None
         correct = given == right
-        return self._record(word, cur["kind"], given, correct, "choice" if correct else "wrong",
-                            right, today, can_override=False)
+        r = self._record(word, cur["kind"], given, correct, "choice" if correct else "wrong",
+                         right, today, can_override=False)
+        return await self._add_hint(r)
 
     async def answer_text(self, text: str, today: date) -> Result | None:
         cur = self.current()
@@ -234,8 +236,24 @@ class Trainer:
         verdict = await self.judge(word, kind, text)
         expected = word.translation if kind == "type_en_ru" else word.word
         correct = verdict in ("correct", "typo", "ai_yes")
-        return self._record(word, kind, text, correct, verdict, expected, today,
-                            can_override=not correct and verdict != "wrong")
+        r = self._record(word, kind, text, correct, verdict, expected, today,
+                         can_override=not correct and verdict != "wrong")
+        return await self._add_hint(r)
+
+    async def _add_hint(self, r: Result) -> Result:
+        """After a miss on a hard word, show a way to remember it (asked from the AI once)."""
+        if r.correct:
+            return r
+        card = self.db.get_card(r.word.id)
+        if card.lapses < HARD_LAPSES:
+            return r
+        if not r.word.hint:
+            hint = await self.ai.memory_hint(r.word.word, r.word.translation)
+            if hint:
+                self.db.update_word(r.word.id, hint=hint)
+                r.word.hint = hint
+        r.hint = r.word.hint
+        return r
 
     async def judge(self, word: Word, kind: str, text: str) -> str:
         direction = "en_ru" if kind == "type_en_ru" else "ru_en"

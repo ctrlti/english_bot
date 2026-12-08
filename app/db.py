@@ -64,7 +64,11 @@ MIGRATIONS = [
         value TEXT NOT NULL
     );
     """,
+    # a memory hint for words that keep being missed, written by the AI once
+    "ALTER TABLE words ADD COLUMN hint TEXT;",
 ]
+
+HARD_LAPSES = 4  # a word missed on this many days counts as hard
 
 
 @dataclass
@@ -79,6 +83,7 @@ class Word:
     pos: str | None = None
     rank: int = 100000
     source: str = "base"
+    hint: str | None = None
 
 
 @dataclass
@@ -100,7 +105,7 @@ def _word(row: sqlite3.Row) -> Word:
         id=row["id"], word=row["word"], translation=row["translation"],
         alternatives=json.loads(row["alternatives"]), example=row["example"],
         example_ru=row["example_ru"], transcription=row["transcription"], pos=row["pos"],
-        rank=row["rank"], source=row["source"],
+        rank=row["rank"], source=row["source"], hint=row["hint"],
     )
 
 
@@ -318,6 +323,37 @@ class Database:
             "week_total": week[0],
             "week_correct": week[1],
             "streak": _streak(days, today),
+            "hard": q("SELECT COUNT(*) FROM cards WHERE state = 'learning' AND lapses >= ?", HARD_LAPSES),
+        }
+
+    def hard_words(self, limit: int = 30) -> list[tuple[Word, Card]]:
+        rows = self.conn.execute(
+            """SELECT w.*, c.lapses AS c_lapses FROM words w JOIN cards c ON c.word_id = w.id
+               WHERE c.state = 'learning' AND c.lapses >= ?
+               ORDER BY c.lapses DESC, w.word LIMIT ?""",
+            (HARD_LAPSES, limit),
+        ).fetchall()
+        return [(_word(r), self.get_card(r["id"])) for r in rows]
+
+    def week_summary(self, today: date) -> dict:
+        """The last 7 days, today included."""
+        start = date.fromordinal(today.toordinal() - 6).isoformat()
+        q = lambda sql, *a: self.conn.execute(sql, a).fetchone()[0]  # noqa: E731
+        answers, correct = self.conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(correct), 0) FROM reviews WHERE counted = 1 AND day >= ?",
+            (start,),
+        ).fetchone()
+        days = [r[0] for r in self.conn.execute(
+            "SELECT DISTINCT day FROM reviews ORDER BY day DESC").fetchall()]
+        return {
+            "days_active": q("SELECT COUNT(DISTINCT day) FROM reviews WHERE day >= ?", start),
+            "answers": answers,
+            "correct": correct,
+            "new": q("SELECT COUNT(*) FROM cards WHERE state = 'learning' AND introduced_on >= ?", start),
+            "learning": q("SELECT COUNT(*) FROM cards WHERE state = 'learning' AND interval < 21"),
+            "mature": q("SELECT COUNT(*) FROM cards WHERE state = 'learning' AND interval >= 21"),
+            "streak": _streak(days, today),
+            "hard": [w.word for w, _ in self.hard_words(5)],
         }
 
 

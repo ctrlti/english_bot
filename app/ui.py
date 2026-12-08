@@ -4,7 +4,7 @@ from html import escape
 
 from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup, ReplyKeyboardMarkup
 
-from app.db import Card, Word
+from app.db import HARD_LAPSES, Card, Word
 from app.trainer import Exercise, Result
 
 LEARN, ADD, PROGRESS, SETTINGS = "Learn", "Add word", "Progress", "Settings"
@@ -97,6 +97,8 @@ def result(r: Result) -> tuple[str, InlineKeyboardMarkup | None]:
         text = f"Wrong\n{pair}"
         if w.example:
             text += f"\n<i>{esc(w.example)}</i>"
+    if r.hint:
+        text += "\n\n<b>Hard word.</b> " + esc(r.hint)
     kb = inline([("I was right", f"ovr:{r.review_id}")]) if r.can_override else None
     return text, kb
 
@@ -120,6 +122,40 @@ def session_summary(s: dict, due_tomorrow: int, due_now: int = 0, new_left: int 
     return "\n".join(lines)
 
 
+def progress_keyboard(st: dict) -> InlineKeyboardMarkup:
+    row = [("Start", "learn")]
+    if st["hard"]:
+        row.append(("Hard words", "hard"))
+    return inline(row)
+
+
+def hard_words(items: list) -> str:
+    if not items:
+        return "No hard words. A word becomes hard after it is missed on " + str(HARD_LAPSES) + " days."
+    lines = ["<b>Hard words</b>"]
+    for w, card in items:
+        lines.append(f"\n<b>{esc(w.word)}</b> - {esc(w.translation)}  (missed {card.lapses} times)")
+        if w.hint:
+            lines.append(f"<i>{esc(w.hint)}</i>")
+    return "\n".join(lines)
+
+
+def week_summary(w: dict) -> str:
+    acc = f"{round(w['correct'] / w['answers'] * 100)}%" if w["answers"] else "-"
+    lines = [
+        "<b>Week</b>",
+        "",
+        f"Days with practice: {w['days_active']} of 7",
+        f"Answers: {w['answers']}, correct: {acc}",
+        f"New words started: {w['new']}",
+        f"Learning: {w['learning']}, learned: {w['mature']}",
+        f"Streak: {w['streak']} day{'' if w['streak'] == 1 else 's'}",
+    ]
+    if w["hard"]:
+        lines.append("Hardest: " + ", ".join(esc(x) for x in w["hard"]))
+    return "\n".join(lines)
+
+
 def progress(st: dict) -> str:
     acc = f"{round(st['week_correct'] / st['week_total'] * 100)}% of {st['week_total']}" \
         if st["week_total"] else "-"
@@ -132,7 +168,8 @@ def progress(st: dict) -> str:
         f"Due now: {st['due']}\n"
         f"Answers today: {st['today_answers']}\n"
         f"Accuracy, 7 days: {acc}\n"
-        f"Streak: {st['streak']} day{'' if st['streak'] == 1 else 's'}"
+        f"Streak: {st['streak']} day{'' if st['streak'] == 1 else 's'}\n"
+        f"Hard words (missed on {HARD_LAPSES}+ days): {st['hard']}"
     )
 
 
