@@ -43,17 +43,24 @@ async def send_next(ctx, chat_id: int, prefix: str | None = None):
     if item is None:
         s = trainer.stop()
         if s:
-            due_tomorrow = db.due_count(date.fromordinal(today(ctx).toordinal() + 1))
-            await ctx.bot.send_message(chat_id, head + ui.session_summary(s, due_tomorrow),
-                                       reply_markup=ui.MAIN_KEYBOARD)
+            await ctx.bot.send_message(chat_id, head + summary(ctx, s), reply_markup=ui.MAIN_KEYBOARD)
         elif prefix:
             await ctx.bot.send_message(chat_id, prefix, reply_markup=ui.MAIN_KEYBOARD)
         return
     if isinstance(item, Exercise):
         text, kb = ui.exercise(item)
     else:
-        text, kb = ui.word_card(item), ui.INTRO_KEYBOARD
+        limit = get_settings(db)["new_per_day"]
+        n = min(db.introduced_today(today(ctx)) + 1, max(limit, 1))
+        text, kb = f"New word {n} of {limit}\n\n" + ui.word_card(item), ui.INTRO_KEYBOARD
     await ctx.bot.send_message(chat_id, head + text, reply_markup=kb)
+
+
+def summary(ctx, s: dict) -> str:
+    db, trainer, _ = deps(ctx)
+    day = today(ctx)
+    due_tomorrow = db.due_count(date.fromordinal(day.toordinal() + 1))
+    return ui.session_summary(s, due_tomorrow, *trainer.available(day))
 
 
 async def after_answer(ctx, chat_id: int, result):
@@ -133,9 +140,7 @@ async def stop(update: Update, ctx):
     if update.callback_query:
         await drop_buttons(update)
     if s:
-        due_tomorrow = db.due_count(date.fromordinal(today(ctx).toordinal() + 1))
-        await update.effective_chat.send_message(ui.session_summary(s, due_tomorrow),
-                                                 reply_markup=ui.MAIN_KEYBOARD)
+        await update.effective_chat.send_message(summary(ctx, s), reply_markup=ui.MAIN_KEYBOARD)
     else:
         await update.effective_chat.send_message("No session is running.", reply_markup=ui.MAIN_KEYBOARD)
 

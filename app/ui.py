@@ -105,14 +105,17 @@ def counts(due: int, new: int) -> str:
     return ", ".join(p for p in (f"{due} to review" if due else "", f"{new} new" if new else "") if p)
 
 
-def session_summary(s: dict, due_tomorrow: int) -> str:
+def session_summary(s: dict, due_tomorrow: int, due_now: int = 0, new_left: int = 0) -> str:
     total = s["correct"] + s["wrong"]
     lines = ["Done."]
     if total:
         lines.append(f"Correct {s['correct']} of {total} ({round(s['correct'] / total * 100)}%)")
     if s.get("new"):
         lines.append(f"New words: {s['new']}")
-    if due_tomorrow:
+    if due_now or new_left:
+        # finished early: say what is still waiting today
+        lines.append(f"Left for today: {counts(due_now, new_left)}. Press Learn to continue.")
+    elif due_tomorrow:
         lines.append(f"Tomorrow: {due_tomorrow} to review")
     return "\n".join(lines)
 

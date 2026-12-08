@@ -190,3 +190,17 @@ async def test_after_an_error_the_current_item_is_shown_again():
     await bot.on_error(upd, h.ctx)
     assert h.last().startswith("Something went wrong. Here is the current word.")
     assert "Choose the translation" in h.last()
+
+
+@pytest.mark.asyncio
+async def test_new_word_counter_and_what_is_left_after_finish():
+    h = Harness()
+    set_setting(h.db, "new_per_day", 3)
+    await h.text(ui.LEARN)
+    assert h.last().startswith("New word 1 of 3")
+    await h.text(ui.LEARN_IT)
+    assert h.last().startswith("New word 2 of 3")
+    await h.text(ui.KNOW_IT)  # known words are not counted
+    assert h.last().startswith("New word 2 of 3")
+    await h.text(ui.FINISH)
+    assert "Left for today: 1 to review, 2 new. Press Learn to continue." in h.last()
