@@ -42,12 +42,12 @@ Otherwise Gemini decides (synonyms, `покинуть` for `бросать`). A 
 
 - `data/words_general.txt`: about 600 common B1-B2 words. `data/words_spoken.txt`: about 165 phrasal verbs, set phrases and idioms. Every 4th new word is from the spoken list.
 - `data/legacy_words.py`: the 189 words of the first version, with translations.
-- The lists hold only words. Translation, transcription and example come from Gemini the first time a word is shown and are stored. After editing the lists, restart the bot: new words are added, progress is kept.
+- The lists hold only words. Translation, transcription and example come from Gemini and are stored. The next new words of a session are looked up in advance, so their cards come without waiting. On start the bot fills in the part of speech and transcription of words that lack them (the old list), so the wrong options of a choice are the same part of speech as the answer. After editing the lists, restart the bot: new words are added, progress is kept.
 - **Add word**, or just send an English word: the bot shows a card with **Save**, **Own translation** and **Cancel**. A word that is already in the base shows its status with **Learn now** or **Start over**, **Edit translation** and **Delete**.
 
 ### Hard words
 
-A word missed on 4 or more days is hard. After a miss on a hard word the feedback adds a way to remember it: a word root, a related word or a contrast with a similar word, and a new example. Gemini writes it once and it is stored. **Progress** shows how many hard words there are, and **Hard words** lists them with their hints.
+A word missed on 4 or more days is hard. After a miss on a hard word the feedback adds a way to remember it: the phrases it is typically used in, the difference from a word it is easy to confuse it with, and a new example. Word origins are left out on purpose: the AI often gets them wrong. Gemini writes it once and it is stored. **Progress** shows how many hard words there are, and **Hard words** lists them with their hints.
 
 ### Weekly summary
 

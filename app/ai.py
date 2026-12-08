@@ -21,7 +21,7 @@ class AI:
     def enabled(self) -> bool:
         return bool(self.api_key)
 
-    async def _ask_json(self, prompt: str, max_tokens: int = 1024):
+    async def _ask_json(self, prompt: str, max_tokens: int = 1024, timeout: float = 25):
         if not self.api_key:
             return None
         config = {
@@ -36,7 +36,8 @@ class AI:
         for attempt in range(3):
             try:
                 resp = await self.client.post(URL.format(model=self.model),
-                                              headers={"x-goog-api-key": self.api_key}, json=body)
+                                              headers={"x-goog-api-key": self.api_key}, json=body,
+                                              timeout=timeout)
             except httpx.HTTPError as e:
                 log.warning("Gemini request failed: %r", e)
                 return None
@@ -101,16 +102,38 @@ Return JSON: {{"correct": true or false}}""", max_tokens=64)
     async def memory_hint(self, english: str, russian: str) -> str | None:
         """A short way to remember a word the learner keeps missing, in Russian."""
         data = await self._ask_json(f"""A Russian speaker keeps forgetting the English "{english}" ({russian}).
-Give one short way to remember it, in Russian, at most 2 sentences. Prefer, in this order:
-a real word root or a related word they already know (Russian or international, e.g.
-allocate - "локация": распределить по местам), a contrast with a similar English word they
-may confuse it with, and only then a sound association if it is natural. No made-up stories.
+Help them remember it. Write in Russian, at most 2 short sentences:
+- the typical phrases it is used in (e.g. "reluctant to do sth", "be aware of sth");
+- if there is an English word it is easy to confuse it with, the difference (affect vs effect).
+Do not explain where the word comes from and do not use words that only sound similar:
+such links are often wrong.
+
 Then one new simple example sentence in English.
 
-Return JSON: {{"hint": "...", "example": "..."}}""", max_tokens=256)
+Return JSON: {{"hint": "...", "example": "..."}}""", max_tokens=512)
         if not data or not isinstance(data.get("hint"), str) or not data["hint"].strip():
             return None
         hint = data["hint"].replace("**", "").strip()  # markdown would show as is
         if isinstance(data.get("example"), str) and data["example"].strip():
             hint += "\n" + data["example"].strip()
         return hint
+
+    async def word_details(self, items: list[tuple[str, str]]) -> dict[str, dict] | None:
+        """Part of speech, transcription and a Russian example translation for words that
+        already have a translation. items: (word, translation). Returns {word: details}, None on failure."""
+        listing = "\n".join(f'- "{w}" ({t})' for w, t in items)
+        data = await self._ask_json(f"""For each English word or phrase below (with its Russian translation), return:
+- "pos": noun | verb | adjective | adverb | phrasal verb | idiom | phrase | other
+- "transcription": IPA, British, without slashes
+
+{listing}
+
+Return JSON: {{"words": [{{"word": "...", "pos": "...", "transcription": "..."}}]}}""", max_tokens=2048,
+                                    timeout=60)
+        if not data or not isinstance(data.get("words"), list):
+            return None
+        out = {}
+        for d in data["words"]:
+            if isinstance(d, dict) and isinstance(d.get("word"), str) and d.get("pos"):
+                out[d["word"].strip().lower()] = d
+        return out

@@ -54,6 +54,7 @@ async def send_next(ctx, chat_id: int, note: str | None = None):
         n = min(db.introduced_today(today(ctx)) + 1, max(limit, 1))
         text, kb = f"New word {n} of {limit}\n\n" + ui.word_card(item), ui.INTRO_KEYBOARD
     await ctx.bot.send_message(chat_id, text, reply_markup=kb)
+    trainer.prefetch()
 
 
 def summary(ctx, s: dict) -> str:
@@ -194,6 +195,8 @@ async def on_text(update: Update, ctx):
         if text in cur.get("options", []):
             result = await trainer.answer_choice(cur["options"].index(text), day)
         else:
+            # the check may wait for the AI for several seconds
+            await update.effective_chat.send_action("typing")
             result = await trainer.answer_text(text, day)
         return await after_answer(ctx, chat_id, result)
     if cur and cur["t"] == "intro":
@@ -386,6 +389,12 @@ def build_app(cfg: Config) -> Application:
 
     async def post_init(app: Application):
         schedule_reminders(app)
+
+        async def backfill():
+            n = await app.bot_data["trainer"].backfill_details()
+            if n:
+                log.info("added part of speech and transcription to %d words", n)
+        app.create_task(backfill())
         await app.bot.set_my_commands([
             ("learn", "learn words"), ("progress", "progress"),
             ("settings", "settings"), ("stop", "finish the session"), ("start", "help"),

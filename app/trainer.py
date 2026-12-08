@@ -3,6 +3,7 @@
 Queue items: {"w": word_id, "t": "intro" | "ex"}.
 """
 
+import asyncio
 import logging
 import random
 from dataclasses import dataclass, field, asdict
@@ -57,6 +58,7 @@ class Trainer:
         self.db = db
         self.ai = ai
         self.rng = rng or random.Random()
+        self._fetching: dict[int, asyncio.Task] = {}  # word id -> running AI lookup
 
     def session(self) -> dict | None:
         return self.db.get("session")
@@ -141,6 +143,51 @@ class Trainer:
         """Fill translation and example of a base word on first use."""
         if word.translation:
             return word
+        task = self._fetching.get(word.id)
+        if task is None:
+            task = asyncio.ensure_future(self._fetch_info(word))
+            self._fetching[word.id] = task
+            task.add_done_callback(lambda _: self._fetching.pop(word.id, None))
+        return await asyncio.shield(task)
+
+    def prefetch(self, count: int = 2):
+        """Start looking up the next new words of the session, so their cards come at once."""
+        s = self.session()
+        if not s:
+            return
+        upcoming = [i["w"] for i in s["queue"] if i["t"] == "intro"][:count]
+        for word_id in upcoming:
+            word = self.db.get_word(word_id)
+            if word and not word.translation and word_id not in self._fetching:
+                task = asyncio.ensure_future(self._fetch_info(word))
+                self._fetching[word_id] = task
+                task.add_done_callback(lambda _, i=word_id: self._fetching.pop(i, None))
+
+    async def backfill_details(self, batch: int = 10, pause: float = 30) -> int:
+        """Add part of speech and transcription to translated words that lack them."""
+        done = failures = 0
+        while self.ai.enabled:
+            words = self.db.words_missing_details(batch)
+            if not words:
+                break
+            found = await self.ai.word_details([(w.word, w.translation) for w in words])
+            if found is None:
+                failures += 1
+                if failures >= 3:
+                    log.warning("could not fill word details, will retry on next start")
+                    break
+                await asyncio.sleep(pause)
+                continue
+            for w in words:
+                d = found.get(w.word)
+                if d:
+                    self.db.update_word(w.id, pos=d["pos"], transcription=w.transcription or d.get("transcription"))
+                    done += 1
+                else:
+                    self.db.update_word(w.id, pos="other")  # do not ask for it again and again
+        return done
+
+    async def _fetch_info(self, word: Word) -> Word | None:
         info = await self.ai.word_info(word.word)
         if not info:
             log.info("no data for %r, skipping it for now", word.word)

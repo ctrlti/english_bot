@@ -201,6 +201,14 @@ class Database:
         ).fetchall()
         return [w for w in map(_word, rows) if w.id not in exclude][:limit]
 
+    def words_missing_details(self, limit: int) -> list[Word]:
+        """Translated words without a part of speech, e.g. from the old hand-made list."""
+        rows = self.conn.execute(
+            "SELECT * FROM words WHERE translation IS NOT NULL AND pos IS NULL ORDER BY rank LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [_word(r) for r in rows]
+
     def new_words_left(self, translated_only: bool = False) -> int:
         cond = "AND w.translation IS NOT NULL" if translated_only else ""
         return self.conn.execute(
