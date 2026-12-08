@@ -91,9 +91,9 @@ async def test_full_session():
     assert "Choose the translation" in h.last()
     assert "бросать" in h.keys() and ui.DONT_KNOW in h.keys()
     await h.text("бросать")
-    # feedback and the end of the session come in one message, with the main keyboard back
-    assert h.last().startswith("Correct\n<b>abandon</b>")
-    assert "Done." in h.last()
+    # feedback, then the end of the session in its own message, with the main keyboard back
+    assert h.sent[-2][0].startswith("Correct\n<b>abandon</b>")
+    assert h.last().startswith("Done.")
     assert h.keys() == [ui.LEARN, ui.ADD, ui.PROGRESS, ui.SETTINGS]
     assert h.ctx.bot_data["trainer"].session() is None
 
@@ -109,7 +109,7 @@ async def test_wrong_choice_is_repeated_and_finish_ends_the_session():
     await h.text(ui.LEARN_IT)
     assert "<b>abandon</b>\nChoose the translation" in h.last()
     await h.text(ui.DONT_KNOW)
-    assert h.last().startswith("Wrong\n<b>abandon</b>")
+    assert h.sent[-2][0].startswith("Wrong\n<b>abandon</b>")
     await h.text(ui.FINISH)
     assert h.last().startswith("Done.")
     assert h.ctx.bot_data["trainer"].session() is None
@@ -174,7 +174,7 @@ async def test_a_button_of_an_old_keyboard_is_not_taken_as_an_answer():
     await h.text(ui.LEARN_IT)
     assert "Choose the translation" in h.last()
     await h.text(ui.LEARN_IT)  # left over from the card keyboard
-    assert h.last().startswith("Here is the current word.")
+    assert h.sent[-2][0] == "Here is the current word."
     assert "Choose the translation" in h.last()
     assert h.db.get_card(h.db.find_word("abandon").id).lapses == 0
 
@@ -188,7 +188,7 @@ async def test_after_an_error_the_current_item_is_shown_again():
     upd = Update(1, message=Message(1, datetime.now(), Chat(1, "private")))
     h.ctx.error = RuntimeError("timed out")
     await bot.on_error(upd, h.ctx)
-    assert h.last().startswith("Something went wrong. Here is the current word.")
+    assert h.sent[-2][0] == "Something went wrong. Here is the current word."
     assert "Choose the translation" in h.last()
 
 

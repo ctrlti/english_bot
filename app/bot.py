@@ -35,17 +35,16 @@ def today(ctx) -> date:
     return datetime.now(ctx.bot_data["config"].tz).date()
 
 
-async def send_next(ctx, chat_id: int, prefix: str | None = None):
-    """Send the next item of the session; prefix is the feedback on the previous answer."""
+async def send_next(ctx, chat_id: int, note: str | None = None):
+    """Send the next item of the session, after an optional note in its own message."""
     db, trainer, _ = deps(ctx)
-    head = f"{prefix}\n\n" if prefix else ""
+    if note:
+        await ctx.bot.send_message(chat_id, note)
     item = await trainer.next(today(ctx))
     if item is None:
         s = trainer.stop()
         if s:
-            await ctx.bot.send_message(chat_id, head + summary(ctx, s), reply_markup=ui.MAIN_KEYBOARD)
-        elif prefix:
-            await ctx.bot.send_message(chat_id, prefix, reply_markup=ui.MAIN_KEYBOARD)
+            await ctx.bot.send_message(chat_id, summary(ctx, s), reply_markup=ui.MAIN_KEYBOARD)
         return
     if isinstance(item, Exercise):
         text, kb = ui.exercise(item)
@@ -53,7 +52,7 @@ async def send_next(ctx, chat_id: int, prefix: str | None = None):
         limit = get_settings(db)["new_per_day"]
         n = min(db.introduced_today(today(ctx)) + 1, max(limit, 1))
         text, kb = f"New word {n} of {limit}\n\n" + ui.word_card(item), ui.INTRO_KEYBOARD
-    await ctx.bot.send_message(chat_id, head + text, reply_markup=kb)
+    await ctx.bot.send_message(chat_id, text, reply_markup=kb)
 
 
 def summary(ctx, s: dict) -> str:
@@ -65,11 +64,8 @@ def summary(ctx, s: dict) -> str:
 
 async def after_answer(ctx, chat_id: int, result):
     text, kb = ui.result(result)
-    if kb:
-        # "I was right" belongs to this message, so the next item goes separately
-        await ctx.bot.send_message(chat_id, text, reply_markup=kb)
-        return await send_next(ctx, chat_id)
-    await send_next(ctx, chat_id, prefix=text)
+    await ctx.bot.send_message(chat_id, text, reply_markup=kb)
+    await send_next(ctx, chat_id)
 
 
 async def drop_buttons(update: Update, new_text: str | None = None):
@@ -97,7 +93,7 @@ async def resend_current(ctx, chat_id: int, note: str):
         s["queue"].insert(0, {"w": s["current"]["w"], "t": s["current"]["t"]})
         s["current"] = None
         db.set("session", s)
-    await send_next(ctx, chat_id, prefix=note)
+    await send_next(ctx, chat_id, note=note)
 
 
 async def learn(update: Update, ctx):
