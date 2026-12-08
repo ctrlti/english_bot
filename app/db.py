@@ -261,8 +261,10 @@ class Database:
         ).fetchone()[0]
 
     def introduced_today(self, today: date) -> int:
+        """Words started today. Words marked as known do not use up the daily limit."""
         return self.conn.execute(
-            "SELECT COUNT(*) FROM cards WHERE introduced_on = ?", (today.isoformat(),)
+            "SELECT COUNT(*) FROM cards WHERE introduced_on = ? AND state = 'learning'",
+            (today.isoformat(),),
         ).fetchone()[0]
 
 

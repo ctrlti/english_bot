@@ -153,3 +153,18 @@ async def test_new_words_are_asked_in_the_order_they_were_learned(db):
             asked.append(item.word.word)
             await t.answer_choice(item.options.index(item.word.translation), DAY)
     assert asked == learned
+
+
+@pytest.mark.asyncio
+async def test_known_words_do_not_use_up_the_daily_limit(db):
+    set_setting(db, "new_per_day", 2)
+    t = trainer(db)
+    t.start(DAY)
+    w = await t.next(DAY)
+    t.mark_known(w.id, DAY)
+    w = await t.next(DAY)
+    t.learn_new(w.id, DAY)
+    t.stop()
+    # a second session the same day still has one new word left
+    due, new = t.available(DAY)
+    assert new == 1 and due == 1  # the learned word was not asked yet
