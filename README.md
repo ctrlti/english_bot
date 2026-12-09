@@ -53,6 +53,10 @@ A word missed on 4 or more days is hard. After a miss on a hard word the feedbac
 
 On Sundays at 19:00 the bot sends the week: days with practice, answers and accuracy, new words, learning and learned words, streak and the hardest words. Nothing is sent after a week without practice.
 
+### Evening review
+
+At 20:00, when no reviews are left for the day, the bot offers to go through the words started today once more (**Review today's words**, also under *Nothing left for today*). It is practice: the answers do not change when the words come back. Offered once a day.
+
 ### Reminders
 
 **Settings**: new words per day (0 to 20, default 10), morning reminder time or off, evening reminder at 20:00 if reviews are left. Time zone: Europe/Warsaw.

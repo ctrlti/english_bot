@@ -108,7 +108,8 @@ async def learn(update: Update, ctx):
     due, new = trainer.available(today(ctx))
     if not due and not new:
         trainer.stop()
-        await ctx.bot.send_message(chat_id, "Nothing left for today.")
+        kb = ui.PRACTICE_BTN if db.started_on(today(ctx)) else None
+        await ctx.bot.send_message(chat_id, "Nothing left for today.", reply_markup=kb)
         return
     trainer.start(today(ctx))
     await ctx.bot.send_message(chat_id, ui.counts(due, new).capitalize() + ".")
@@ -260,6 +261,9 @@ async def on_button(update: Update, ctx):
         return await stop(update, ctx)
     if data == "noop":
         return
+    if data == "practice":
+        await drop_buttons(update)
+        return await start_practice(ctx, chat_id)
     if data == "hard":
         return await ctx.bot.send_message(chat_id, ui.hard_words(db.hard_words()))
     if data.startswith("ovr:"):
@@ -326,10 +330,31 @@ async def morning_reminder(ctx):
 
 
 async def evening_reminder(ctx):
+    """Reviews still due, or else a review of the words started today."""
     db, trainer, cfg = deps(ctx)
-    due = db.due_count(today(ctx))
+    day = today(ctx)
+    due = db.due_count(day)
     if due:
         await ctx.bot.send_message(cfg.owner_id, f"{due} words left to review today.", reply_markup=ui.START_BTN)
+        return
+    started = len(db.started_on(day))
+    if started and not trainer.session() and db.get("practiced") != day.isoformat():
+        await ctx.bot.send_message(cfg.owner_id, f"Evening review of the {started} words you started today.",
+                                   reply_markup=ui.PRACTICE_BTN)
+
+
+async def start_practice(ctx, chat_id: int):
+    db, trainer, _ = deps(ctx)
+    day = today(ctx)
+    s = trainer.session()
+    if s and (s["queue"] or s["current"]):
+        return await resend_current(ctx, chat_id, "Finish the current session first.")
+    s = trainer.start_practice(day)
+    if not s:
+        return await ctx.bot.send_message(chat_id, "No words were started today.")
+    db.set("practiced", day.isoformat())
+    await ctx.bot.send_message(chat_id, f"Evening review: {len(s['queue'])} words. It does not change when they come back.")
+    await send_next(ctx, chat_id)
 
 
 async def weekly_summary(ctx):

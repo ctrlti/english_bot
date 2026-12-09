@@ -40,6 +40,7 @@ class Exercise:
     prompt: str                    # what the user sees
     options: list[str] = field(default_factory=list)   # for choice exercises
     counted: bool = True           # False when it is a same-day repeat
+    practice: bool = False         # evening review of today's words
 
 
 @dataclass
@@ -129,6 +130,7 @@ class Trainer:
             if card is None or card.state != "learning" or not word.translation:
                 continue
             ex = self._exercise(word, card, today)
+            ex.practice = bool(s.get("practice"))
             s["current"] = {"w": word.id, "t": "ex", "kind": ex.kind, "options": ex.options}
             self._save(s)
             return ex
@@ -202,7 +204,7 @@ class Trainer:
 
     def _exercise(self, word: Word, card: Card, today: date) -> Exercise:
         kind = srs.pick_exercise(card, self.rng)
-        counted = srs.counts_today(card, today)
+        counted = srs.counts_today(card, today) and not self._practice()
         if kind == "choice_en_ru":
             return Exercise(word, kind, word.word, self._options(
                 word.translation, self.db.random_translations(word.id, word.pos, 3), "ru"), counted)
@@ -234,6 +236,21 @@ class Trainer:
             _ask_later(s["queue"], word_id)
             s["current"] = None
             self._save(s)
+
+    def _practice(self) -> bool:
+        s = self.session()
+        return bool(s and s.get("practice"))
+
+    def start_practice(self, today: date) -> dict | None:
+        """Evening review of the words started today. It does not move them in the schedule."""
+        ids = self.db.started_on(today)
+        if not ids:
+            return None
+        self.rng.shuffle(ids)
+        s = {"day": today.isoformat(), "queue": [{"w": i, "t": "ex"} for i in ids], "current": None,
+             "correct": 0, "wrong": 0, "new": 0, "last": None, "practice": True}
+        self._save(s)
+        return s
 
     def queue_added(self, word_id: int, today: date):
         """Start learning a word added by hand, also in the running session."""
@@ -329,8 +346,10 @@ class Trainer:
                 expected: str, today: date, can_override: bool) -> Result:
         s = self.session()
         card = self.db.get_card(word.id)
-        counted = srs.counts_today(card, today)
-        self.db.save_card(srs.grade(card, correct, today))
+        # the evening review is practice: the schedule stays as the day's answers left it
+        counted = srs.counts_today(card, today) and not s.get("practice")
+        if counted:
+            self.db.save_card(srs.grade(card, correct, today))
         review_id = self.db.log_review(word.id, today, kind, given, correct, counted)
         s["correct" if correct else "wrong"] += 1
         if not correct:

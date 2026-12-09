@@ -25,6 +25,7 @@ def inline(*rows: list[tuple[str, str]]) -> InlineKeyboardMarkup:
 
 
 START_BTN = inline([("Start", "learn")])
+PRACTICE_BTN = inline([("Review today's words", "practice")])
 
 WELCOME = (
     "<b>Learn</b>: words due for review and today's new words.\n"
@@ -69,7 +70,7 @@ TASKS = {
 
 def exercise(ex: Exercise) -> tuple[str, ReplyKeyboardMarkup]:
     text = f"<b>{esc(ex.prompt)}</b>\n{TASKS[ex.kind]}"
-    if not ex.counted:
+    if not ex.counted and not ex.practice:
         text += " (repeat)"
     if ex.options:
         # two columns unless an option is too long to fit half the width
@@ -109,7 +110,7 @@ def counts(due: int, new: int) -> str:
 
 def session_summary(s: dict, due_tomorrow: int, due_now: int = 0, new_left: int = 0) -> str:
     total = s["correct"] + s["wrong"]
-    lines = ["Done."]
+    lines = ["Evening review done." if s.get("practice") else "Done."]
     if total:
         lines.append(f"Correct {s['correct']} of {total} ({round(s['correct'] / total * 100)}%)")
     if s.get("new"):
@@ -178,7 +179,7 @@ def settings(s: dict) -> tuple[str, InlineKeyboardMarkup]:
         "<b>Settings</b>\n\n"
         f"New words per day: {s['new_per_day']}\n"
         f"Morning reminder: {s['remind_at']}\n"
-        f"Evening reminder at 20:00 if reviews are left: {'on' if s['evening'] else 'off'}"
+        f"Evening at 20:00, reviews left or a review of today's words: {'on' if s['evening'] else 'off'}"
     )
     mark = lambda cur, v: f"[{v}]" if cur == v else str(v)  # noqa: E731
     new_row = [(mark(s["new_per_day"], n), f"set:new:{n}") for n in NEW_PER_DAY_CHOICES]

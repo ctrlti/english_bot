@@ -273,6 +273,13 @@ class Database:
             "SELECT COUNT(*) FROM cards WHERE state = 'learning' AND due <= ?", (today.isoformat(),)
         ).fetchone()[0]
 
+    def started_on(self, day: date) -> list[int]:
+        """Words started on that day and still being learned."""
+        rows = self.conn.execute(
+            "SELECT word_id FROM cards WHERE introduced_on = ? AND state = 'learning'", (day.isoformat(),)
+        ).fetchall()
+        return [r[0] for r in rows]
+
     def introduced_today(self, today: date) -> int:
         """Words started today. Words marked as known do not use up the daily limit."""
         return self.conn.execute(
