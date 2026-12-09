@@ -109,7 +109,7 @@ async def test_wrong_choice_is_repeated_and_finish_ends_the_session():
     await h.text(ui.LEARN_IT)
     assert "<b>abandon</b>\nChoose the translation" in h.last()
     await h.text(ui.DONT_KNOW)
-    assert h.sent[-2][0].startswith("Wrong\n<b>abandon</b>")
+    assert h.sent[-2][0].startswith("Answer\n<b>abandon</b>")  # no answer is not a wrong one
     await h.text(ui.FINISH)
     assert h.last().startswith("Done.")
     assert h.ctx.bot_data["trainer"].session() is None
@@ -204,3 +204,14 @@ async def test_new_word_counter_and_what_is_left_after_finish():
     assert h.last().startswith("New word 2 of 3")
     await h.text(ui.FINISH)
     assert "Left for today: 1 to review, 2 new. Press Learn to continue." in h.last()
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_option_is_called_wrong():
+    h = Harness()
+    set_setting(h.db, "new_per_day", 1)
+    await h.text(ui.LEARN)
+    await h.text(ui.LEARN_IT)
+    wrong = next(k for k in h.keys()[:4] if k != "бросать")
+    await h.text(wrong)
+    assert h.sent[-2][0].split(chr(10))[0] == "Wrong"

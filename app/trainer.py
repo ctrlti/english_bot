@@ -51,6 +51,7 @@ class Result:
     review_id: int | None = None
     can_override: bool = False
     hint: str | None = None        # memory hint, shown for hard words
+    gave_up: bool = False          # Don't know: no answer rather than a wrong one
 
 
 class Trainer:
@@ -338,7 +339,9 @@ class Trainer:
         s["last"] = {"review_id": review_id, "w": word.id, "kind": kind, "answer": given,
                      "counted": counted, "card_before": _card_json(card)}
         self._save(s)
-        return Result(word, correct, verdict, expected, review_id, can_override)
+        # "wrong" from a typed answer means "не знаю"/empty; a choice has no option then
+        gave_up = not correct and (given is None or (kind.startswith("type") and verdict == "wrong"))
+        return Result(word, correct, verdict, expected, review_id, can_override, gave_up=gave_up)
 
     def override(self, review_id: int, today: date) -> Word | None:
         """Count the last wrong answer as correct and accept it from now on."""

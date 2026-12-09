@@ -94,7 +94,7 @@ def result(r: Result) -> tuple[str, InlineKeyboardMarkup | None]:
     elif r.correct:
         text = f"Correct\n{pair}"
     else:
-        text = f"Wrong\n{pair}"
+        text = f"{'Answer' if r.gave_up else 'Wrong'}\n{pair}"
         if w.example:
             text += f"\n<i>{esc(w.example)}</i>"
     if r.hint:
